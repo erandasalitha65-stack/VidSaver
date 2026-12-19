@@ -60,8 +60,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Jobs.onChange = { showJobs() }
-        showJobs()
-        loadSaved()
+        refresh()
     }
 
     override fun onStop() {
@@ -90,9 +89,7 @@ class MainActivity : Activity() {
         top.addView(text("VidSaver", 26f, INK, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         top.addView(button(if (L.si) "English" else "සිංහල", false) {
             L.toggle(this)
-            build(input.text.toString())
-            showJobs()
-            loadSaved()
+            refresh()
         })
         page.addView(top)
 
@@ -128,9 +125,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     quality = q
                     L.prefs(this@MainActivity).edit().putString("q", q.key).apply()
-                    build(input.text.toString())
-                    showJobs()
-                    loadSaved()
+                    refresh()
                 }
             }
             chips.addView(chip, LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (n > 0) leftMargin = dp(8) })
@@ -144,6 +139,13 @@ class MainActivity : Activity() {
             "Easiest way: tap Share on the Facebook video and pick VidSaver. Only public videos can be downloaded."
         ), 14f, SOFT), lp(MATCH_PARENT, top = 12))
 
+        page.addView(link(
+            if (Login.active()) L.t("Facebook logout වෙන්න", "Log out of Facebook")
+            else L.t("Facebook login (18+ වීඩියෝ වලට විතරයි)", "Facebook login (only for 18+ videos)")
+        ) { if (Login.active()) askLogout() else askLogin() }.apply {
+            setPadding(0, 0, dp(12), 0)
+        }, lp(WRAP_CONTENT))
+
         jobsBox = column()
         page.addView(jobsBox, lp(MATCH_PARENT, top = 8))
 
@@ -156,6 +158,30 @@ class MainActivity : Activity() {
             isFillViewport = true
             addView(page)
         })
+    }
+
+    private fun askLogin() {
+        AlertDialog.Builder(this)
+            .setMessage(L.t(
+                "Facebook එකේම login page එක ඇරෙනවා. Password එක VidSaver එකට පේන්නේ නෑ, login එක මේ phone එකේ විතරයි තියෙන්නේ. Login එක පාවිච්චි කරන්නේ එහෙම නැතුව බාන්න බැරි වීඩියෝ වලට විතරයි.\n\nගොඩක් වීඩියෝ බෑවොත් Facebook එක account එක ටික කාලෙකට block කරන්න පුළුවන්.",
+                "Facebook's own login page opens. VidSaver doesn't see your password, and the login stays on this phone. It's used only for videos that can't be downloaded without it.\n\nFacebook may temporarily block an account that downloads a lot."
+            ))
+            .setPositiveButton(L.t("Login වෙන්න", "Log in")) { _, _ -> launch(Intent(this, LoginActivity::class.java)) }
+            .setNegativeButton(L.t("එපා", "Cancel"), null).show()
+    }
+
+    private fun askLogout() {
+        AlertDialog.Builder(this)
+            .setMessage(L.t("VidSaver එකෙන් Facebook logout වෙන්නද?", "Log out of Facebook in VidSaver?"))
+            .setPositiveButton(L.t("Logout", "Log out")) { _, _ -> Login.logout { refresh() } }
+            .setNegativeButton(L.t("එපා", "Cancel"), null).show()
+    }
+
+    private fun refresh() {
+        if (isDestroyed) return
+        build(input.text.toString())
+        showJobs()
+        loadSaved()
     }
 
     private fun paste() {
@@ -241,8 +267,14 @@ class MainActivity : Activity() {
                 L.t("Internet එක බලලා ආයෙ උත්සාහ කරන්න.", "Check your internet, then retry.")
             "no space" in e || "enospc" in e ->
                 L.t("Phone එකේ ඉඩ මදි. ටිකක් ඉඩ හදලා ආයෙ උත්සාහ කරන්න.", "Phone storage is full. Free some space, then retry.")
-            DownloadService.needsLogin(error) ->
-                L.t("මේ වීඩියෝව public නෑ, ඒ නිසා බාන්න බෑ.", "This video isn't public, so it can't be downloaded.")
+            "age-restricted" in e && !Login.active() -> L.t(
+                "මේක 18+ වීඩියෝවක්. උඩින් Facebook login වෙලා \"ආයෙ\" ඔබන්න.",
+                "This is an 18+ video. Log in to Facebook above, then tap Retry."
+            )
+            "registered users" in e && !Login.active() -> L.t(
+                "Facebook එක login ඉල්ලනවා. උඩින් login වෙලා \"ආයෙ\" ඔබන්න.",
+                "Facebook asks for a login. Log in above, then tap Retry."
+            )
             else -> L.t(
                 "බාන්න බැරි වුණා. විස්තර බලන්න මෙතන ඔබන්න.",
                 "Couldn't download this. Tap for details."

@@ -49,16 +49,7 @@ class DownloadService : Service() {
             if (updateDue()) update()
 
             val url = Links.resolve(job.url)
-            try {
-                fetch(job, url, dir)
-            } catch (e: YoutubeDL.CanceledException) {
-                throw e
-            } catch (e: Exception) {
-                if (job.state == State.CANCELLED) throw e
-                // Facebook changes often. Get the newest engine and try once more.
-                if (needsLogin(e.message) || !update()) throw e
-                fetch(job, url, dir)
-            }
+            download(job, url, dir)
             if (job.state == State.CANCELLED) return
 
             set(job, State.SAVING)
@@ -77,7 +68,29 @@ class DownloadService : Service() {
         }
     }
 
-    private fun fetch(job: Job, url: String, dir: File) {
+    private fun download(job: Job, url: String, dir: File) {
+        var problem = attempt(job, url, dir, false) ?: return
+        // Facebook changes often: if there is a newer engine, get it and try again
+        if (update()) problem = attempt(job, url, dir, false) ?: return
+        // The Facebook login is used only when the video cannot be had without it
+        if (needsLogin(problem.message) && Login.active()) {
+            problem = attempt(job, url, dir, true) ?: return
+        }
+        throw problem
+    }
+
+    /** Returns null when it worked, otherwise what went wrong. */
+    private fun attempt(job: Job, url: String, dir: File, login: Boolean): Exception? = try {
+        fetch(job, url, dir, login)
+        null
+    } catch (e: YoutubeDL.CanceledException) {
+        throw e
+    } catch (e: Exception) {
+        if (job.state == State.CANCELLED) throw e
+        e
+    }
+
+    private fun fetch(job: Job, url: String, dir: File, login: Boolean) {
         if (job.state == State.CANCELLED) return
         dir.deleteRecursively()
         dir.mkdirs()
@@ -88,6 +101,11 @@ class DownloadService : Service() {
         r.addOption("--retries", "10")
         r.addOption("--socket-timeout", "30")
         r.addOption("-o", "${dir.absolutePath}/%(id)s.%(ext)s")
+        if (login) {
+            val file = File(dir, "login.txt")
+            Login.write(file)
+            r.addOption("--cookies", file.absolutePath)
+        }
         if (job.quality == Quality.AUDIO) {
             r.addOption("-f", "ba/b")
             r.addOption("-x")
@@ -170,11 +188,11 @@ class DownloadService : Service() {
     private fun updateDue() =
         System.currentTimeMillis() - L.prefs(this).getLong("updated", 0) > 7 * 86_400_000L
 
-    /** Gets the newest yt-dlp. Returns false when that was not possible (no internet...). */
+    /** Gets the newest yt-dlp. True only when a newer one was installed. */
     private fun update(): Boolean = try {
-        YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel._STABLE)
+        val r = YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel._STABLE)
         L.prefs(this).edit().putLong("updated", System.currentTimeMillis()).apply()
-        true
+        r == YoutubeDL.UpdateStatus.DONE
     } catch (e: Exception) {
         false
     }
@@ -228,7 +246,7 @@ class DownloadService : Service() {
 
         fun needsLogin(message: String?): Boolean {
             val m = message.orEmpty().lowercase()
-            return listOf("log in", "login", "registered users", "cookies", "private").any { it in m }
+            return listOf("log in", "login", "registered users", "cookies", "private", "authentication").any { it in m }
         }
     }
 }
