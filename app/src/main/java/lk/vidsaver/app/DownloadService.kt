@@ -63,7 +63,7 @@ class DownloadService : Service() {
             }
 
             set(job, State.SAVING)
-            files.forEach { save(it, titleFor(it)) }
+            files.forEach { save(it, titleFor(it, job.clip)) }
             if (bad.isNotEmpty()) throw IllegalStateException("unplayable: $bad")
             set(job, State.DONE)
         } catch (e: Exception) {
@@ -120,6 +120,15 @@ class DownloadService : Service() {
             r.addOption("--cookies", file.absolutePath)
         }
         r.addOption("-f", formats)
+        job.clip?.let {
+            // Only this part is fetched, not the whole video
+            r.addOption("--download-sections", it.section)
+            if (job.quality != Quality.AUDIO) {
+                // Re-encode so the cut is exact, not at the nearest key picture
+                r.addOption("--force-keyframes-at-cuts")
+                r.addOption("--downloader-args", "ffmpeg_o:-preset veryfast -crf 20 -pix_fmt yuv420p")
+            }
+        }
         if (job.quality == Quality.AUDIO) {
             r.addOption("-x")
             r.addOption("--audio-format", "mp3")
@@ -141,7 +150,7 @@ class DownloadService : Service() {
         }
     }
 
-    private fun titleFor(file: File): String {
+    private fun titleFor(file: File, clip: Clip?): String {
         val raw = try {
             JSONObject(File(file.parentFile, file.nameWithoutExtension + ".info.json").readText())
                 .optString("title")
@@ -161,7 +170,7 @@ class DownloadService : Service() {
             name = next
             i += n
         }
-        return name.ifBlank { "video" } + " [${file.nameWithoutExtension.take(40)}]"
+        return name.ifBlank { "video" } + (clip?.let { " (${it.fileLabel})" } ?: "") + " [${file.nameWithoutExtension.take(40)}]"
     }
 
     private fun save(file: File, title: String) {
@@ -230,7 +239,7 @@ class DownloadService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-        if (job?.state == State.DOWNLOADING) {
+        if (job?.state == State.DOWNLOADING && job.clip == null) {
             b.setContentText("${job.percent}%").setProgress(100, job.percent, false)
         } else {
             b.setProgress(0, 0, true)
@@ -241,8 +250,8 @@ class DownloadService : Service() {
     companion object {
         private const val NOTE = 1
 
-        fun add(c: Context, url: String, quality: Quality) {
-            val job = Job(UUID.randomUUID().toString(), url, quality)
+        fun add(c: Context, url: String, quality: Quality, clip: Clip?) {
+            val job = Job(UUID.randomUUID().toString(), url, quality, clip)
             Jobs.list.add(0, job)
             Jobs.changed()
             c.startForegroundService(

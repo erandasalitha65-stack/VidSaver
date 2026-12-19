@@ -8,7 +8,7 @@ enum class Quality(val key: String) { BEST("best"), P720("720"), P360("360"), AU
 
 enum class State { WAITING, PREPARING, DOWNLOADING, SAVING, DONE, FAILED, CANCELLED }
 
-class Job(val id: String, val url: String, val quality: Quality) {
+class Job(val id: String, val url: String, val quality: Quality, val clip: Clip?) {
     @Volatile var state = State.WAITING
     @Volatile var percent = 0
     @Volatile var error = ""

@@ -15,14 +15,18 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.method.DigitsKeyListener
 import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -41,6 +45,9 @@ class MainActivity : Activity() {
     private lateinit var savedBox: LinearLayout
     private var quality = Quality.BEST
     private var doneSeen = 0
+    private var clipOn = false
+    private var from = ""
+    private var to = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,6 +139,24 @@ class MainActivity : Activity() {
         }
         page.addView(chips, lp(MATCH_PARENT, top = 12))
 
+        val times = row()
+        times.addView(time(L.t("පටන් ගන්න තැන", "Start"), from) { from = it }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        times.addView(time(L.t("ඉවර වෙන තැන", "End"), to) { to = it },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(8) })
+        times.visibility = if (clipOn) View.VISIBLE else View.GONE
+        page.addView(CheckBox(this).apply {
+            text = L.t("කොටසක් විතරක් බාන්න", "Only a part of the video")
+            textSize = 15f
+            setTextColor(INK)
+            minHeight = dp(48)
+            isChecked = clipOn
+            setOnCheckedChangeListener { _, on ->
+                clipOn = on
+                times.visibility = if (on) View.VISIBLE else View.GONE
+            }
+        }, lp(MATCH_PARENT, top = 4))
+        page.addView(times, lp(MATCH_PARENT))
+
         page.addView(button(L.t("වීඩියෝව බාන්න", "Download"), true) { start() }, lp(MATCH_PARENT, 56, top = 12))
 
         page.addView(text(L.t(
@@ -158,6 +183,38 @@ class MainActivity : Activity() {
             isFillViewport = true
             addView(page)
         })
+    }
+
+    private fun time(label: String, value: String, changed: (String) -> Unit): View {
+        val cell = column()
+        cell.addView(text(label, 13f, SOFT))
+        val edit = EditText(this).apply {
+            hint = "0:00"
+            setText(value)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(INK)
+            setHintTextColor(SOFT)
+            isSingleLine = true
+            // Number keyboards have no ":", so the app adds it while typing
+            keyListener = DigitsKeyListener.getInstance("0123456789:")
+            setRawInputType(InputType.TYPE_CLASS_NUMBER)
+            contentDescription = label
+            background = box(Color.WHITE, LINE)
+        }
+        edit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable) {
+                val good = Clip.format(s.toString())
+                if (good != s.toString()) {
+                    edit.setText(good)
+                    edit.setSelection(edit.text.length)
+                } else changed(good)
+            }
+        })
+        cell.addView(edit, lp(MATCH_PARENT, 52, top = 4))
+        return cell
     }
 
     private fun askLogin() {
@@ -196,12 +253,30 @@ class MainActivity : Activity() {
             toast(L.t("මුලින් වීඩියෝ link එක දාන්න", "Add a video link first"))
             return
         }
-        if (Jobs.list.any { it.active && it.url == link && it.quality == quality }) {
+        var clip: Clip? = null
+        if (clipOn) {
+            val start = Clip.seconds(from) ?: 0
+            val end = Clip.seconds(to)
+            if (start == 0 && end == null) {
+                toast(L.t("ඕන කොටසේ වෙලාව දාන්න", "Enter the times you want"))
+                return
+            }
+            if (end != null && end <= start) {
+                toast(L.t("ඉවර වෙන තැන, පටන් ගන්න තැනට පස්සේ වෙන්න ඕන", "End must be after start"))
+                return
+            }
+            clip = Clip(start, end)
+        }
+        if (Jobs.list.any { it.active && it.url == link && it.quality == quality && it.clip == clip }) {
             toast(L.t("ඒක දැනටමත් බානවා", "Already downloading"))
             return
         }
-        DownloadService.add(this, link, quality)
+        DownloadService.add(this, link, quality, clip)
         input.setText("")
+        clipOn = false
+        from = ""
+        to = ""
+        refresh()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
     }
 
@@ -221,7 +296,8 @@ class MainActivity : Activity() {
             val words = when (job.state) {
                 State.WAITING -> L.t("පෝලිමේ ඉන්නවා", "Waiting")
                 State.PREPARING -> L.t("සූදානම් වෙනවා…", "Getting ready…")
-                State.DOWNLOADING -> L.t("බානවා ${job.percent}%", "Downloading ${job.percent}%")
+                State.DOWNLOADING -> job.clip?.let { L.t("කොටස බානවා: ${it.label}", "Getting part: ${it.label}") }
+                    ?: L.t("බානවා ${job.percent}%", "Downloading ${job.percent}%")
                 State.SAVING -> L.t("Save කරනවා…", "Saving…")
                 else -> reason(job)
             }
@@ -234,7 +310,7 @@ class MainActivity : Activity() {
             } else {
                 head.addView(link(L.t("ආයෙ", "Retry")) {
                     Jobs.list.remove(job)
-                    DownloadService.add(this, job.url, job.quality)
+                    DownloadService.add(this, job.url, job.quality, job.clip)
                 })
                 head.addView(link(L.t("අයින්", "Clear")) {
                     Jobs.list.remove(job)
@@ -245,7 +321,7 @@ class MainActivity : Activity() {
             if (job.active) {
                 val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                     max = 100
-                    isIndeterminate = job.state != State.DOWNLOADING
+                    isIndeterminate = job.state != State.DOWNLOADING || job.clip != null
                     progress = job.percent
                 }
                 card.addView(bar, lp(MATCH_PARENT, top = 4))
