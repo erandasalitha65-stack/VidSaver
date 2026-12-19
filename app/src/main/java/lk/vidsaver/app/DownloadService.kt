@@ -49,14 +49,22 @@ class DownloadService : Service() {
             if (updateDue()) update()
 
             val url = Links.resolve(job.url)
-            download(job, url, dir)
-            if (job.state == State.CANCELLED) return
+            // Facebook also offers AV1 and VP9 video, which many phones cannot play.
+            // Ask for H.264 first, then check that this phone really can show the result.
+            var files = emptyList<File>()
+            var bad = ""
+            for (formats in Formats.choices(job.quality)) {
+                download(job, url, dir, formats)
+                if (job.state == State.CANCELLED) return
+                files = mediaIn(dir)
+                if (files.isEmpty()) throw IllegalStateException("No video found in this link")
+                bad = files.firstOrNull { !Formats.plays(it) }?.let { Formats.describe(it) }.orEmpty()
+                if (bad.isEmpty()) break
+            }
 
             set(job, State.SAVING)
-            val files = dir.listFiles().orEmpty()
-                .filter { it.extension in setOf("mp4", "mkv", "webm", "mov", "mp3", "m4a") }
-            if (files.isEmpty()) throw IllegalStateException("No video found in this link")
             files.forEach { save(it, titleFor(it)) }
+            if (bad.isNotEmpty()) throw IllegalStateException("unplayable: $bad")
             set(job, State.DONE)
         } catch (e: Exception) {
             if (job.state != State.CANCELLED) {
@@ -68,20 +76,23 @@ class DownloadService : Service() {
         }
     }
 
-    private fun download(job: Job, url: String, dir: File) {
-        var problem = attempt(job, url, dir, false) ?: return
+    private fun mediaIn(dir: File) = dir.listFiles().orEmpty()
+        .filter { it.extension in setOf("mp4", "mkv", "webm", "mov", "mp3", "m4a") }
+
+    private fun download(job: Job, url: String, dir: File, formats: String) {
+        var problem = attempt(job, url, dir, formats, false) ?: return
         // Facebook changes often: if there is a newer engine, get it and try again
-        if (update()) problem = attempt(job, url, dir, false) ?: return
+        if (update()) problem = attempt(job, url, dir, formats, false) ?: return
         // The Facebook login is used only when the video cannot be had without it
         if (needsLogin(problem.message) && Login.active()) {
-            problem = attempt(job, url, dir, true) ?: return
+            problem = attempt(job, url, dir, formats, true) ?: return
         }
         throw problem
     }
 
     /** Returns null when it worked, otherwise what went wrong. */
-    private fun attempt(job: Job, url: String, dir: File, login: Boolean): Exception? = try {
-        fetch(job, url, dir, login)
+    private fun attempt(job: Job, url: String, dir: File, formats: String, login: Boolean): Exception? = try {
+        fetch(job, url, dir, formats, login)
         null
     } catch (e: YoutubeDL.CanceledException) {
         throw e
@@ -90,7 +101,7 @@ class DownloadService : Service() {
         e
     }
 
-    private fun fetch(job: Job, url: String, dir: File, login: Boolean) {
+    private fun fetch(job: Job, url: String, dir: File, formats: String, login: Boolean) {
         if (job.state == State.CANCELLED) return
         dir.deleteRecursively()
         dir.mkdirs()
@@ -106,14 +117,13 @@ class DownloadService : Service() {
             Login.write(file)
             r.addOption("--cookies", file.absolutePath)
         }
+        r.addOption("-f", formats)
         if (job.quality == Quality.AUDIO) {
-            r.addOption("-f", "ba/b")
             r.addOption("-x")
             r.addOption("--audio-format", "mp3")
         } else {
             // "res" looks at the smaller side, so upright reels are measured correctly too
             val res = if (job.quality == Quality.BEST) "res" else "res:${job.quality.key}"
-            r.addOption("-f", "bv*+ba/b")
             r.addOption("-S", "$res,vcodec:h264,acodec:aac")
             r.addOption("--merge-output-format", "mp4")
         }

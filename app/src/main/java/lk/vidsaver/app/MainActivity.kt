@@ -267,6 +267,10 @@ class MainActivity : Activity() {
                 L.t("Internet එක බලලා ආයෙ උත්සාහ කරන්න.", "Check your internet, then retry.")
             "no space" in e || "enospc" in e ->
                 L.t("Phone එකේ ඉඩ මදි. ටිකක් ඉඩ හදලා ආයෙ උත්සාහ කරන්න.", "Phone storage is full. Free some space, then retry.")
+            e.startsWith("unplayable") -> L.t(
+                "Save වුණා, ඒත් මේ phone එකේ player එකට අරින්න බෑ. VLC app එකෙන් බලන්න.",
+                "Saved, but this phone's player can't open it. Try the VLC app."
+            )
             "age-restricted" in e && !Login.active() -> L.t(
                 "මේක 18+ වීඩියෝවක්. උඩින් Facebook login වෙලා \"ආයෙ\" ඔබන්න.",
                 "This is an 18+ video. Log in to Facebook above, then tap Retry."
