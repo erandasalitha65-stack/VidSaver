@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         page.addView(top)
 
         input = EditText(this).apply {
-            hint = L.t("Facebook වීඩියෝ link එක", "Facebook video link")
+            hint = L.t("Facebook / YouTube link එක", "Facebook or YouTube link")
             setText(link)
             textSize = 16f
             setTextColor(INK)
@@ -135,8 +135,8 @@ class MainActivity : Activity() {
         page.addView(button(L.t("වීඩියෝව බාන්න", "Download"), true) { start() }, lp(MATCH_PARENT, 56, top = 12))
 
         page.addView(text(L.t(
-            "ලේසිම විදිහ: Facebook එකේ වීඩියෝවේ Share ඔබලා VidSaver තෝරන්න. Public වීඩියෝ විතරයි බාන්න පුළුවන්.",
-            "Easiest way: tap Share on the Facebook video and pick VidSaver. Only public videos can be downloaded."
+            "ලේසිම විදිහ: Facebook හෝ YouTube එකේ වීඩියෝවේ Share ඔබලා VidSaver තෝරන්න. Public වීඩියෝ විතරයි බාන්න පුළුවන්.",
+            "Easiest way: tap Share on the Facebook or YouTube video and pick VidSaver. Only public videos can be downloaded."
         ), 14f, SOFT), lp(MATCH_PARENT, top = 12))
 
         page.addView(link(
@@ -223,7 +223,7 @@ class MainActivity : Activity() {
                 State.PREPARING -> L.t("සූදානම් වෙනවා…", "Getting ready…")
                 State.DOWNLOADING -> L.t("බානවා ${job.percent}%", "Downloading ${job.percent}%")
                 State.SAVING -> L.t("Save කරනවා…", "Saving…")
-                else -> reason(job.error)
+                else -> reason(job)
             }
             head.addView(
                 text(words, 15f, if (job.state == State.FAILED) BAD else INK, job.active),
@@ -259,8 +259,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun reason(error: String): String {
-        val e = error.lowercase()
+    private fun reason(job: Job): String {
+        val e = job.error.lowercase()
+        val facebook = Links.isFacebook(job.url)
         return when {
             "resolve host" in e || "no address" in e || "name resolution" in e || "timed out" in e ||
                 "network is unreachable" in e ->
@@ -271,11 +272,23 @@ class MainActivity : Activity() {
                 "Save වුණා, ඒත් මේ phone එකේ player එකට අරින්න බෑ. VLC app එකෙන් බලන්න.",
                 "Saved, but this phone's player can't open it. Try the VLC app."
             )
-            "age-restricted" in e && !Login.active() -> L.t(
+            "age-restricted" in e && facebook && !Login.active() -> L.t(
                 "මේක 18+ වීඩියෝවක්. උඩින් Facebook login වෙලා \"ආයෙ\" ඔබන්න.",
                 "This is an 18+ video. Log in to Facebook above, then tap Retry."
             )
-            "registered users" in e && !Login.active() -> L.t(
+            "not a bot" in e -> L.t(
+                "YouTube එක දැනට block කරලා. ටික වෙලාවකින්, නැත්නම් WiFi / data මාරු කරලා ආයෙ උත්සාහ කරන්න.",
+                "YouTube is blocking this for now. Retry later, or switch between WiFi and data."
+            )
+            "confirm your age" in e -> L.t(
+                "මේක YouTube එකේ 18+ වීඩියෝවක්, ඒවා බාන්න බෑ.",
+                "This is an 18+ YouTube video, which can't be downloaded."
+            )
+            "private video" in e || "members-only" in e || "join this channel" in e -> L.t(
+                "මේක private / members වීඩියෝවක්, ඒ නිසා බාන්න බෑ.",
+                "This video is private or members-only, so it can't be downloaded."
+            )
+            "registered users" in e && facebook && !Login.active() -> L.t(
                 "Facebook එක login ඉල්ලනවා. උඩින් login වෙලා \"ආයෙ\" ඔබන්න.",
                 "Facebook asks for a login. Log in above, then tap Retry."
             )

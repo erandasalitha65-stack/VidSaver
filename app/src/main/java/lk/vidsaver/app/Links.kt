@@ -11,6 +11,15 @@ object Links {
     fun find(text: String?): String? =
         text?.let { urlRegex.find(it)?.value?.trimEnd('.', ',', ')', ']') }
 
+    private fun on(link: String, vararg sites: String): Boolean {
+        val host = Uri.parse(link).host.orEmpty().lowercase()
+        return sites.any { host == it || host.endsWith(".$it") }
+    }
+
+    fun isFacebook(link: String) = on(link, "facebook.com", "fb.watch", "fb.com")
+
+    fun isYouTube(link: String) = on(link, "youtube.com", "youtu.be")
+
     /**
      * Facebook's "Share" button gives short links (facebook.com/share/..., fb.watch/...).
      * Follow them to the real video link. Any problem: keep the link we were given.

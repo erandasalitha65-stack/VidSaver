@@ -81,10 +81,10 @@ class DownloadService : Service() {
 
     private fun download(job: Job, url: String, dir: File, formats: String) {
         var problem = attempt(job, url, dir, formats, false) ?: return
-        // Facebook changes often: if there is a newer engine, get it and try again
+        // Facebook and YouTube change often: if there is a newer engine, get it and try again
         if (update()) problem = attempt(job, url, dir, formats, false) ?: return
         // The Facebook login is used only when the video cannot be had without it
-        if (needsLogin(problem.message) && Login.active()) {
+        if (Links.isFacebook(url) && needsLogin(problem.message) && Login.active()) {
             problem = attempt(job, url, dir, formats, true) ?: return
         }
         throw problem
@@ -107,6 +107,8 @@ class DownloadService : Service() {
         dir.mkdirs()
         val r = YoutubeDLRequest(url)
         r.addOption("--no-playlist")
+        // A YouTube link to a whole playlist: take only its first video
+        if (Links.isYouTube(url)) r.addOption("--playlist-items", "1")
         r.addOption("--no-mtime")
         r.addOption("--write-info-json")
         r.addOption("--retries", "10")
